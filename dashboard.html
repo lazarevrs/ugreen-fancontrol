@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NAS Cooling</title>
+<style>
+:root{--bg:#fff;--card:#fff;--fg:#09090b;--mut:#71717a;--line:#e4e4e7;--acc:#f4f4f5;--bad:#dc2626;--c1:#18181b;--c2:#2563eb;--c3:#a1a1aa}
+@media (prefers-color-scheme:dark){:root{--bg:#09090b;--card:#09090b;--fg:#fafafa;--mut:#a1a1aa;--line:#27272a;--acc:#27272a;--bad:#f87171;--c1:#fafafa;--c2:#60a5fa;--c3:#71717a}}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--fg);font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+main{max-width:1200px;margin:0 auto;padding:24px;display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+h1{font-size:20px;font-weight:600;letter-spacing:-.02em}
+h2{font-size:14px;font-weight:600}
+.mut{color:var(--mut);font-size:13px}
+.tabs{display:inline-flex;flex-wrap:wrap;background:var(--acc);border-radius:8px;padding:3px;gap:2px}
+.tabs button{font:inherit;font-size:13px;font-weight:500;border:0;border-radius:6px;padding:5px 12px;background:none;color:var(--mut);cursor:pointer}
+.tabs button[aria-pressed=true]{background:var(--bg);color:var(--fg);box-shadow:0 1px 2px #0002}
+.tabs button:focus-visible{outline:2px solid var(--fg);outline-offset:1px}
+.grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+.two{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+@media (min-width:900px){.two{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:600px){main{padding:16px}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px;min-width:0}
+.num{font-size:28px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin:4px 0}
+.num small{font-size:13px;font-weight:400;color:var(--mut);margin-left:4px;letter-spacing:0}
+.bar{height:6px;background:var(--acc);border-radius:3px;overflow:hidden;margin-top:10px}
+.bar i{display:block;height:100%;background:var(--fg)}
+.alert{border:1px solid var(--bad);color:var(--bad);border-radius:10px;padding:12px 16px;font-weight:500}
+table{width:100%;border-collapse:collapse;margin-top:8px;font-variant-numeric:tabular-nums}
+th{font-weight:500;color:var(--mut);text-align:left;font-size:13px}
+th,td{padding:9px 0;border-bottom:1px solid var(--line)}
+tr:last-child td{border-bottom:0}
+td:last-child,th:last-child{text-align:right;padding-left:12px}
+.legend{display:flex;gap:16px;font-size:13px;color:var(--mut)}
+.legend i{display:inline-block;width:10px;height:2px;vertical-align:middle;margin-right:6px}
+.head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+svg{display:block;width:100%;height:auto}
+svg text{fill:var(--mut);font-size:11px}
+[hidden]{display:none}
+button,input{font:inherit;color:inherit}
+.btn{font-size:13px;font-weight:500;border:1px solid var(--line);border-radius:6px;padding:5px 12px;background:var(--bg);cursor:pointer}
+.btn:hover{background:var(--acc)}
+.btn.primary{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.btn:disabled{opacity:.4;cursor:default}
+input[type=range]{width:100%;margin-top:14px;accent-color:var(--fg)}
+input[type=number]{width:64px;border:1px solid var(--line);border-radius:6px;padding:4px 8px;background:var(--bg)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.pts{display:grid;gap:8px;margin:12px 0}
+.pts .row{justify-content:flex-start}
+#c_cpu circle,#c_hdd circle{fill:var(--bg);stroke:var(--fg);stroke-width:2;cursor:grab;touch-action:none}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>NAS Cooling</h1><div class="mut" id="status">Loading…</div></div>
+    <div class="tabs" role="group" aria-label="Fan mode" id="modes">
+      <button data-mode="quiet">Quiet</button><button data-mode="standard">Standard</button><button data-mode="performance">Performance</button><button data-mode="custom">Custom</button><button data-mode="max">Max</button>
+    </div>
+  </header>
+  <div class="alert" id="alert" role="alert" hidden></div>
+  <div class="grid" id="fans"></div>
+  <div class="row"><h2>Charts</h2>
+    <div class="tabs" role="group" aria-label="Chart period" id="ranges">
+      <button data-h="1" aria-pressed="true">1 hour</button><button data-h="6" aria-pressed="false">6 hours</button><button data-h="24" aria-pressed="false">24 hours</button>
+    </div>
+  </div>
+  <div class="two">
+    <section class="card"><div class="head"><h2>Temperatures, °C</h2><div class="legend" id="l1"></div></div><div id="c1"></div></section>
+    <section class="card"><div class="head"><h2>Fan speed, RPM</h2><div class="legend" id="l2"></div></div><div id="c2"></div></section>
+  </div>
+  <div class="row">
+    <div><h2>Custom mode</h2><div class="mut">Drag points or enter numbers. Takes effect after saving.</div></div>
+    <div class="row">
+      <span class="mut" id="msg" role="status"></span>
+      <button class="btn" id="copy">Copy from current mode</button>
+      <button class="btn primary" id="save">Save and enable</button>
+    </div>
+  </div>
+  <div class="two">
+    <section class="card"><h2>CPU</h2><div id="c_cpu"></div><div class="pts" id="p_cpu"></div><button class="btn" data-add="cpu">Add point</button></section>
+    <section class="card"><h2>Case fans, by HDD</h2><div id="c_hdd"></div><div class="pts" id="p_hdd"></div><button class="btn" data-add="hdd">Add point</button></section>
+  </div>
+  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">
+    <section class="card"><h2>Disks</h2><table><thead><tr><th>Disk</th><th>Temperature</th></tr></thead><tbody id="disks"></tbody></table></section>
+    <section class="card"><h2>Other</h2><table><thead><tr><th>Sensor</th><th>Temperature</th></tr></thead><tbody id="other"></tbody></table></section>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const deg = t => t == null ? '—' : Math.round(t) + ' °C';
+const fanName = n => n.startsWith('fan2') ? 'CPU' : 'Case ' + (n.startsWith('fan3') ? '1' : '2');
+
+function chart(box, legend, hist, series) {
+  $(legend).innerHTML = series.map(s => `<span><i style="background:var(${s.c})"></i>${s.n}</span>`).join('');
+  const vals = hist.flatMap(p => series.map(s => p[s.k])).filter(v => v != null);
+  if (hist.length < 2 || !vals.length) { $(box).innerHTML = '<div class="mut">Chart will appear in a minute.</div>'; return; }
+  const W = Math.max($(box).clientWidth, 280), H = 180, L = 40, B = 20, T = 6;
+  const step = series[0].step;
+  const lo = Math.floor(Math.min(...vals) / step) * step;
+  const hi = Math.max(Math.ceil(Math.max(...vals) / step) * step, lo + step);
+  const t0 = hist[0].t, t1 = hist[hist.length - 1].t;
+  const x = t => L + (W - L - 4) * (t - t0) / (t1 - t0);
+  const y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  const time = t => new Date(t * 1000).toLocaleTimeString('en', {hour:'2-digit', minute:'2-digit'});
+  let out = '';
+  for (let i = 0; i <= 3; i++) {
+    const v = lo + (hi - lo) * i / 3;
+    out += `<line x1="${L}" x2="${W-4}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="0" y="${y(v)+4}">${Math.round(v)}</text>`;
+  }
+  for (const s of series) {
+    const pts = hist.filter(p => p[s.k] != null).map(p => `${x(p.t).toFixed(1)},${y(p[s.k]).toFixed(1)}`).join(' ');
+    out += `<polyline points="${pts}" fill="none" stroke="var(${s.c})" stroke-width="1.75" stroke-linejoin="round" ${s.d ? 'stroke-dasharray="4 4"' : ''}/>`;
+  }
+  out += `<text x="${L}" y="${H-4}">${time(t0)}</text><text x="${W-4}" y="${H-4}" text-anchor="end">${time(t1)}</text>`;
+  $(box).innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img">${out}</svg>`;
+}
+
+function render(s) {
+  const age = Date.now() / 1000 - s.updated;
+  $('status').textContent = 'Updated at ' + new Date(s.updated * 1000).toLocaleTimeString('en');
+  const bad = s.fans.filter(f => f.stalled).map(f => fanName(f.name) + ': fan is not spinning.');
+  if (age > 30) bad.push('Data is not updating, check service logs.');
+  $('alert').hidden = !bad.length;
+  $('alert').textContent = bad.join(' ');
+  document.querySelectorAll('#modes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === s.mode));
+  renderFans(s.fans);
+  last = s;
+  if (!edit) { edit = clone(s.curves.custom); drawEditor(); }
+  $('disks').innerHTML = s.disks.map(d =>
+    `<tr><td>${esc(d.name)}<div class="mut">${esc(d.model)}</div></td><td>${deg(d.temp)}</td></tr>`).join('');
+  $('other').innerHTML = [['CPU', s.temps.cpu], ['10GbE NICs', s.temps.nic], ['RAM', s.ram]]
+    .map(([n, t]) => `<tr><td>${n}</td><td>${deg(t)}</td></tr>`).join('');
+  chart('c1', 'l1', s.history, [{k:'cpu',n:'CPU',c:'--c1',step:10},{k:'hdd',n:'HDD (max)',c:'--c2',step:10},{k:'nvme',n:'NVMe (max)',c:'--c3',step:10}]);
+  chart('c2', 'l2', s.history, [{k:'fan2',n:'CPU',c:'--c1',step:500},{k:'fan3',n:'Case 1',c:'--c2',step:500},{k:'fan4',n:'Case 2',c:'--c3',step:500,d:1}]);
+}
+
+let hours = 1, last = null, edit = null;
+const clone = o => JSON.parse(JSON.stringify(o));
+
+function renderFans(fans) {
+  if (!$('fans').children.length) {
+    $('fans').innerHTML = fans.map(f => `<section class="card" id="f_${f.id}">
+      <div class="row"><h2>${fanName(f.name)}</h2><button class="btn" data-auto="${f.id}">Auto</button></div>
+      <div class="num"><span class="rpm"></span><small>RPM</small></div>
+      <div class="mut info"></div>
+      <input type="range" min="20" max="100" step="1" data-fan="${f.id}" aria-label="Power: ${fanName(f.name)}"></section>`).join('');
+  }
+  for (const f of fans) {
+    const card = $('f_' + f.id), slider = card.querySelector('input'), auto = card.querySelector('button');
+    const pct = Math.round(f.pwm * 100 / 255);
+    card.querySelector('.rpm').textContent = f.rpm;
+    const how = f.emergency ? 'overheat, full speed' : f.manual != null ? 'manual' : 'curve';
+    if (!slider.dataset.busy) {
+      slider.value = pct;
+      card.querySelector('.info').textContent = `Power ${pct} %, ${how}`;
+    }
+    auto.disabled = f.manual == null;
+  }
+}
+
+async function send(url, body) {
+  try {
+    const r = await fetch(url, {method:'POST', headers:{'X-Fanctl':'1'}, body: JSON.stringify(body)});
+    if (!r.ok) return await r.text();
+  } catch (e) {
+    return 'No connection to NAS';
+  }
+  setTimeout(refresh, 400);
+  setTimeout(refresh, 3500);          // RPM catches up in a couple of seconds
+  return '';
+}
+
+$('fans').addEventListener('input', e => {
+  e.target.dataset.busy = '1';
+  e.target.closest('section').querySelector('.info').textContent = `Power ${e.target.value} %, manual`;
+});
+$('fans').addEventListener('change', async e => {
+  await send('/api/manual', {fan: e.target.dataset.fan, pct: +e.target.value});
+  delete e.target.dataset.busy;
+});
+$('fans').addEventListener('click', e => {
+  if (e.target.dataset.auto) send('/api/manual', {fan: e.target.dataset.auto, pct: null});
+});
+
+// curve editor
+const G = {W: 500, H: 220, L: 36, B: 22, T: 10, t0: 20, t1: 100};
+const gx = t => G.L + (G.W - G.L - 10) * (t - G.t0) / (G.t1 - G.t0);
+const gy = p => G.T + (G.H - G.T - G.B) * (1 - p / 100);
+const limit = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(v)));
+
+// point stays between neighbours: temperature rises, power does not drop
+function move(k, i, t, p) {
+  const a = edit[k];
+  a[i] = [limit(t, i ? a[i-1][0] + 1 : 20, i < a.length - 1 ? a[i+1][0] - 1 : 100),
+          limit(p, i ? a[i-1][1] : 20, i < a.length - 1 ? a[i+1][1] : 100)];
+}
+
+function drawCurve(k) {
+  const a = edit[k];
+  let out = '';
+  for (const p of [0, 25, 50, 75, 100]) out += `<line x1="${G.L}" x2="${G.W-10}" y1="${gy(p)}" y2="${gy(p)}" stroke="var(--line)"/><text x="0" y="${gy(p)+4}">${p}%</text>`;
+  for (const t of [20, 40, 60, 80, 100]) out += `<text x="${gx(t)}" y="${G.H-4}" text-anchor="${t === 100 ? "end" : "middle"}">${t}°</text>`;
+  const line = [[20, a[0][1]], ...a, [100, a[a.length-1][1]]].map(([t, p]) => `${gx(t)},${gy(p)}`).join(' ');
+  out += `<polyline points="${line}" fill="none" stroke="var(--c2)" stroke-width="2"/>`;
+  out += a.map(([t, p], i) => `<circle cx="${gx(t)}" cy="${gy(p)}" r="7" data-i="${i}"/>`).join('');
+  $('c_' + k).innerHTML = `<svg viewBox="0 0 ${G.W} ${G.H}">${out}</svg>`;
+}
+
+function drawList(k) {
+  $('p_' + k).innerHTML = edit[k].map(([t, p], i) => `<div class="row">
+    <input type="number" value="${t}" data-k="${k}" data-i="${i}" data-j="0" aria-label="Temperature"><span class="mut">°C</span>
+    <input type="number" value="${p}" data-k="${k}" data-i="${i}" data-j="1" aria-label="Power"><span class="mut">%</span>
+    <button class="btn" data-del="${k}" data-i="${i}" ${edit[k].length <= 2 ? 'disabled' : ''}>Remove</button></div>`).join('');
+}
+
+function drawEditor() { for (const k of ['cpu', 'hdd']) { drawCurve(k); drawList(k); } }
+
+for (const k of ['cpu', 'hdd']) {
+  let drag = null;
+  $('c_' + k).addEventListener('pointerdown', e => {
+    if (e.target.tagName !== 'circle') return;
+    drag = +e.target.dataset.i;
+    $('c_' + k).setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  $('c_' + k).addEventListener('pointermove', e => {
+    if (drag == null) return;
+    const r = $('c_' + k).querySelector('svg').getBoundingClientRect();
+    const x = (e.clientX - r.left) * G.W / r.width, y = (e.clientY - r.top) * G.H / r.height;
+    move(k, drag, G.t0 + (x - G.L) / (G.W - G.L - 10) * (G.t1 - G.t0), (1 - (y - G.T) / (G.H - G.T - G.B)) * 100);
+    drawCurve(k); drawList(k); $('msg').textContent = 'Unsaved';
+  });
+  for (const ev of ['pointerup', 'pointercancel']) $('c_' + k).addEventListener(ev, () => drag = null);
+}
+
+document.addEventListener('change', e => {
+  const {k, i, j} = e.target.dataset;
+  if (j == null) return;
+  const point = [...edit[k][i]];
+  point[j] = +e.target.value;
+  move(k, +i, ...point);
+  drawCurve(k); drawList(k); $('msg').textContent = 'Unsaved';
+});
+
+document.addEventListener('click', e => {
+  const {add, del, i} = e.target.dataset;
+  const k = add || del;
+  if (!k || !edit) return;
+  if (del) edit[k].splice(+i, 1);
+  else {
+    const a = edit[k];
+    if (a.length >= 8) return $('msg').textContent = 'Maximum 8 points';
+    let at = 1;                       // split the widest interval
+    for (let n = 2; n < a.length; n++) if (a[n][0] - a[n-1][0] > a[at][0] - a[at-1][0]) at = n;
+    if (a[at][0] - a[at-1][0] < 2) return;
+    a.splice(at, 0, [Math.round((a[at][0] + a[at-1][0]) / 2), Math.round((a[at][1] + a[at-1][1]) / 2)]);
+  }
+  drawCurve(k); drawList(k); $('msg').textContent = 'Unsaved';
+});
+
+$('copy').addEventListener('click', () => {
+  if (!last) return;
+  edit = clone(last.curves[last.mode] || last.curves.quiet);
+  if (last.mode === 'max') edit = clone(last.curves.quiet);
+  drawEditor(); $('msg').textContent = 'Unsaved';
+});
+$('save').addEventListener('click', async () => {
+  if (!edit) return;
+  const error = await send('/api/curves', edit);
+  $('msg').textContent = error || 'Saved';
+});
+
+async function refresh() {
+  try {
+    const r = await fetch('/api/state?hours=' + hours, {cache: 'no-store'});
+    const s = await r.json();
+    if (s.updated) render(s);
+  } catch (e) {
+    $('status').textContent = 'No connection to NAS';
+  }
+}
+
+$('ranges').addEventListener('click', e => {
+  if (!e.target.dataset.h) return;
+  hours = +e.target.dataset.h;
+  document.querySelectorAll('#ranges button').forEach(b => b.setAttribute('aria-pressed', b === e.target));
+  refresh();
+});
+
+$('modes').addEventListener('click', async e => {
+  const mode = e.target.dataset.mode;
+  if (!mode) return;
+  if (mode === 'max' && !confirm('Run fans at full speed? It will be loud.')) return;
+  const error = await send('/api/mode', {mode});
+  if (error) $('status').textContent = error;
+});
+
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

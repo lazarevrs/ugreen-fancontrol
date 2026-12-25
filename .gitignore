@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.DS_Store
+.ruff_cache/
+.pytest_cache/
+
+# State and logs written next to main.py
+mode.txt
+curves.json
+history.json
+*.tmp
+fanctl.log
