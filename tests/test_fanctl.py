@@ -98,11 +98,13 @@ class CurveTest(unittest.TestCase):
         self.assertEqual(
             control.check_points([[20, 20], [80, 100]]), [[20, 20], [80, 100]]
         )
+        self.assertEqual(
+            control.check_points([[20, 100], [80, 20]]), [[20, 100], [80, 20]]
+        )
         bad = [
             [[20, 20]],
             [[20, 20]] + [[20 + i, 20] for i in range(1, 9)],
             [[80, 20], [70, 50]],
-            [[20, 60], [80, 50]],
             [[10, 20], [80, 50]],
             [[20, 10], [80, 50]],
             [[20, 20], [101, 50]],
@@ -131,51 +133,101 @@ class StateTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.saved = (
             control.MODE_FILE,
-            control.CUSTOM_FILE,
+            control.CURVES_FILE,
             control.HISTORY_FILE,
             control.mode,
-            dict(config.MODES),
+            {name: dict(extra) for name, extra in config.MODES.items()},
+            dict(control.saved_curves),
         )
         control.MODE_FILE = os.path.join(self.tmp.name, "mode.txt")
-        control.CUSTOM_FILE = os.path.join(self.tmp.name, "curves.json")
+        control.CURVES_FILE = os.path.join(self.tmp.name, "curves.json")
         control.HISTORY_FILE = os.path.join(self.tmp.name, "history.json")
         control.mode = "quiet"
         control.wake.clear()
         control.history.clear()
 
     def tearDown(self):
-        mode_file, custom_file, history_file, mode, modes = self.saved
+        (
+            mode_file,
+            curves_file,
+            history_file,
+            mode,
+            modes,
+            saved_curves,
+        ) = self.saved
         control.MODE_FILE = mode_file
-        control.CUSTOM_FILE = custom_file
+        control.CURVES_FILE = curves_file
         control.HISTORY_FILE = history_file
         control.mode = mode
         config.MODES.clear()
         config.MODES.update(modes)
+        control.saved_curves.clear()
+        control.saved_curves.update(saved_curves)
         control.wake.clear()
         control.history.clear()
 
     def test_mode_load_save_and_wake(self):
         self.assertEqual(control.load_mode(), "quiet")
-        control.set_mode("standard")
-        self.assertEqual(control.mode, "standard")
+        control.set_mode("balanced")
+        self.assertEqual(control.mode, "balanced")
         self.assertTrue(control.wake.is_set())
         with open(control.MODE_FILE) as f:
-            self.assertEqual(f.read(), "standard")
-        self.assertEqual(control.load_mode(), "standard")
+            self.assertEqual(f.read(), "balanced")
+        self.assertEqual(control.load_mode(), "balanced")
+        for name in ("standard", "custom"):
+            write(control.MODE_FILE, name)
+            self.assertEqual(control.load_mode(), "balanced")
+        write(control.MODE_FILE, "max")
+        self.assertEqual(control.load_mode(), "quiet")
         write(control.MODE_FILE, "bogus")
         self.assertEqual(control.load_mode(), "quiet")
+        with self.assertRaises(ValueError):
+            control.set_mode("bogus")
 
-    def test_load_custom_and_invalid(self):
-        control.load_custom()
-        self.assertEqual(config.MODES["custom"], {})
+    def test_load_curves_and_invalid(self):
+        control.load_curves()
+        self.assertEqual(config.MODES["quiet"], {})
+        self.assertEqual(
+            config.MODES["balanced"],
+            {"hdd": [(30, 64), (38, 77), (44, 128), (50, 204), (55, 255)]},
+        )
+
         write(
-            control.CUSTOM_FILE,
+            control.CURVES_FILE,
             json.dumps({"cpu": [[20, 20], [80, 100]], "hdd": [[30, 30], [70, 90]]}),
         )
-        control.load_custom()
+        control.load_curves()
         self.assertEqual(
-            config.MODES["custom"],
+            config.MODES["balanced"],
             {"cpu": [(20, 51), (80, 255)], "hdd": [(30, 76), (70, 230)]},
+        )
+
+        write(
+            control.CURVES_FILE,
+            json.dumps(
+                {
+                    "performance": {
+                        "cpu": [[20, 100], [80, 20]],
+                        "hdd": [[30, 30], [70, 90]],
+                    },
+                    "custom": {
+                        "cpu": [[20, 20], [80, 100]],
+                        "hdd": [[30, 30], [70, 90]],
+                    },
+                }
+            ),
+        )
+        control.load_curves()
+        self.assertEqual(config.MODES["performance"]["cpu"], [(20, 255), (80, 51)])
+        self.assertEqual(config.MODES["quiet"], {})
+
+        write(control.CURVES_FILE, "not json")
+        with self.assertLogs(control.log, level="WARNING"):
+            control.load_curves()
+        self.assertEqual(config.MODES["quiet"], {})
+        self.assertEqual(
+            config.MODES["performance"]["cpu"],
+            [(40, 89), (55, 128), (65, 179), (75, 230), (85, 255)],
         )
 
     def test_load_history_drops_old_points(self):
@@ -195,20 +247,18 @@ class ApiTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.saved = (
             control.MODE_FILE,
-            control.CUSTOM_FILE,
+            control.CURVES_FILE,
             control.HISTORY_FILE,
-            api.CUSTOM_FILE,
             control.state,
             control.mode,
-            dict(config.MODES),
+            {name: dict(extra) for name, extra in config.MODES.items()},
+            dict(control.saved_curves),
         )
         control.MODE_FILE = os.path.join(self.tmp.name, "mode.txt")
-        control.CUSTOM_FILE = os.path.join(self.tmp.name, "curves.json")
+        control.CURVES_FILE = os.path.join(self.tmp.name, "curves.json")
         control.HISTORY_FILE = os.path.join(self.tmp.name, "history.json")
-        api.CUSTOM_FILE = control.CUSTOM_FILE
         control.mode = "quiet"
         control.history.clear()
-        control.manual.clear()
         control.wake.clear()
         now = time.time()
         control.history.append({"t": now - 60, "cpu": 50.0})
@@ -221,7 +271,6 @@ class ApiTest(unittest.TestCase):
                     "name": "fan2 (CPU)",
                     "rpm": 1000,
                     "pwm": 128,
-                    "manual": None,
                     "emergency": False,
                     "stalled": False,
                 }
@@ -241,17 +290,18 @@ class ApiTest(unittest.TestCase):
         self.server.server_close()
         (
             control.MODE_FILE,
-            control.CUSTOM_FILE,
+            control.CURVES_FILE,
             control.HISTORY_FILE,
-            api.CUSTOM_FILE,
             control.state,
             control.mode,
             modes,
+            saved_curves,
         ) = self.saved
         config.MODES.clear()
         config.MODES.update(modes)
+        control.saved_curves.clear()
+        control.saved_curves.update(saved_curves)
         control.history.clear()
-        control.manual.clear()
         control.wake.clear()
 
     def request(self, path, method="GET", body=None, header=True):
@@ -285,13 +335,13 @@ class ApiTest(unittest.TestCase):
         self.assertIn('nas_fan_rpm{fan="fan2"} 1000', body)
 
     def test_post_requires_header(self):
-        code, _ = self.request("/api/manual", "POST", {"fan": "fan2", "pct": 50}, False)
+        code, _ = self.request("/api/mode", "POST", {"mode": "balanced"}, False)
         self.assertEqual(code, 403)
 
     def test_rejects_invalid_content_length_and_infinity(self):
         req = Request(
-            self.base + "/api/manual",
-            data=b'{"fan":"fan2","pct":50}',
+            self.base + "/api/mode",
+            data=b'{"mode":"balanced"}',
             headers={"X-Fanctl": "1", "Content-Length": "2001"},
             method="POST",
         )
@@ -301,8 +351,8 @@ class ApiTest(unittest.TestCase):
         cm.exception.close()
 
         req = Request(
-            self.base + "/api/manual",
-            data=b'{"fan":"fan2","pct":Infinity}',
+            self.base + "/api/curves",
+            data=b'{"mode":"quiet","cpu":[[20,Infinity],[80,100]],"hdd":[[20,20],[80,100]]}',
             headers={"X-Fanctl": "1"},
             method="POST",
         )
@@ -311,31 +361,57 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(cm.exception.code, 400)
         cm.exception.close()
 
-    def test_manual_mode_and_curves(self):
-        code, body = self.request("/api/manual", "POST", {"fan": "fan2", "pct": 55})
-        self.assertEqual((code, body), (200, "ok"))
-        self.assertEqual(control.manual["fan2"], 55)
-        self.assertTrue(control.wake.is_set())
+    def test_mode_and_curves(self):
+        code, _ = self.request("/api/manual", "POST", {"fan": "fan2", "pct": 50})
+        self.assertEqual(code, 404)
 
-        code, _ = self.request("/api/manual", "POST", {"fan": "fan2", "pct": None})
+        for mode in ("bogus", "standard", "max"):
+            code, _ = self.request("/api/mode", "POST", {"mode": mode})
+            self.assertEqual(code, 400)
+        code, _ = self.request("/api/mode", "POST", {"mode": "balanced"})
         self.assertEqual(code, 200)
-        self.assertNotIn("fan2", control.manual)
-
-        code, _ = self.request("/api/mode", "POST", {"mode": "bogus"})
-        self.assertEqual(code, 400)
-        code, _ = self.request("/api/mode", "POST", {"mode": "standard"})
-        self.assertEqual(code, 200)
-        self.assertEqual(control.mode, "standard")
+        self.assertEqual(control.mode, "balanced")
         with open(control.MODE_FILE) as f:
-            self.assertEqual(f.read(), "standard")
+            self.assertEqual(f.read(), "balanced")
 
         points = {"cpu": [[20, 20], [80, 100]], "hdd": [[30, 30], [70, 90]]}
-        code, _ = self.request("/api/curves", "POST", points)
+        code, _ = self.request("/api/curves", "POST", {"mode": "balanced", **points})
         self.assertEqual(code, 200)
-        self.assertEqual(control.mode, "custom")
-        with open(control.CUSTOM_FILE) as f:
-            self.assertEqual(json.load(f), points)
-        self.assertEqual(config.MODES["custom"]["cpu"], [(20, 51), (80, 255)])
+        self.assertEqual(control.mode, "balanced")
+        with open(control.CURVES_FILE) as f:
+            self.assertEqual(json.load(f), {"balanced": points})
+        self.assertEqual(config.MODES["balanced"]["cpu"], [(20, 51), (80, 255)])
+
+        performance = {
+            "cpu": [[20, 100], [80, 20]],
+            "hdd": [[30, 30], [70, 90]],
+        }
+        code, _ = self.request(
+            "/api/curves", "POST", {"mode": "performance", **performance}
+        )
+        self.assertEqual(code, 200)
+        self.assertEqual(control.mode, "performance")
+        with open(control.CURVES_FILE) as f:
+            self.assertEqual(
+                json.load(f), {"balanced": points, "performance": performance}
+            )
+
+        code, body = self.request("/api/state?hours=1")
+        self.assertEqual(code, 200)
+        data = json.loads(body)
+        self.assertEqual(set(data["curves"]), {"quiet", "balanced", "performance"})
+        self.assertEqual(data["curves"]["performance"]["cpu"], [[20, 100], [80, 20]])
+
+    def test_save_failure_returns_500(self):
+        before = {name: dict(extra) for name, extra in config.MODES.items()}
+        points = {"cpu": [[20, 20], [80, 100]], "hdd": [[30, 30], [70, 90]]}
+        with patch.object(control, "save_json", return_value=False):
+            code, _ = self.request(
+                "/api/curves", "POST", {"mode": "balanced", **points}
+            )
+        self.assertEqual(code, 500)
+        self.assertEqual(config.MODES, before)
+        self.assertFalse(os.path.exists(control.CURVES_FILE))
 
 
 if __name__ == "__main__":

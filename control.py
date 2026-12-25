@@ -19,7 +19,7 @@ from config import (
     CRITICAL,
     FANS,
     MODE_FILE,
-    CUSTOM_FILE,
+    CURVES_FILE,
     HISTORY_FILE,
     LOCK_FILE,
     LOG_LEVEL,
@@ -42,9 +42,10 @@ state = {
     "updated": 0,
 }
 history = deque(maxlen=2880)  # one entry every 30 seconds = 24 hours
-manual = {}  # fan id -> power %, only until restart
 mode = "quiet"
 wake = threading.Event()
+DEFAULT_MODES = {name: dict(extra) for name, extra in MODES.items()}
+saved_curves = {}  # mode -> curves in percent, loaded from curves.json
 
 
 def setup_logging(level=LOG_LEVEL):
@@ -65,22 +66,24 @@ def save_json(path, data):
         os.replace(path + ".tmp", path)
     except OSError as e:
         log.error("Not saved %s: %s", path, e)
+        return False
+    return True
 
 
 def check_points(points):
-    """Validate curve points: increasing temperature, power non-decreasing, 2-8 points.
+    """Validate curve points: increasing temperature, 20-100% power, 2-8 points.
 
     Each point is [temperature °C, power %].
     """
     if not isinstance(points, list) or not 2 <= len(points) <= 8:
         raise ValueError("need 2 to 8 points")
-    result, last_t, last_p = [], 19, MIN_PCT
+    result, last_t = [], 19
     for t, p in points:
         t, p = int(t), int(p)
-        if not (last_t < t <= 100 and last_p <= p <= 100):
-            raise ValueError("temperature must rise, power must not drop")
+        if not (last_t < t <= 100 and MIN_PCT <= p <= 100):
+            raise ValueError("temperature must rise, power must be 20 to 100")
         result.append([t, p])
-        last_t, last_p = t, p
+        last_t = t
     return result
 
 
@@ -145,30 +148,69 @@ def load_mode():
             saved = f.read().strip()
     except OSError:
         return "quiet"
-    return saved if saved in MODES else "quiet"
+    if saved in MODES:
+        return saved
+    if saved in ("standard", "custom"):
+        return "balanced"
+    return "quiet"
 
 
 def set_mode(value):
     """Set the active mode, save to file, and wake the main loop."""
     global mode
+    if value not in MODES:
+        raise ValueError("unknown mode")
     mode = value
     try:
-        with open(MODE_FILE, "w") as f:
+        with open(MODE_FILE + ".tmp", "w") as f:
             f.write(value)
+        os.replace(MODE_FILE + ".tmp", MODE_FILE)
     except OSError as e:
         log.error("Mode not saved: %s", e)
     wake.set()
     log.info("mode: %s", value)
 
 
-def load_custom():
-    """Load custom curves from curves.json and add to MODES."""
+def load_curves():
+    """Load saved per-mode curve overrides; migrate the old custom format."""
+    for name, extra in DEFAULT_MODES.items():
+        MODES[name] = dict(extra)
+    saved_curves.clear()
     try:
-        with open(CUSTOM_FILE) as f:
+        with open(CURVES_FILE) as f:
             saved = json.load(f)
-        MODES["custom"] = {k: to_pwm(check_points(saved[k])) for k in ("cpu", "hdd")}
-    except (OSError, ValueError, KeyError, TypeError):
-        MODES["custom"] = {}  # not yet saved, equals quiet
+    except OSError:
+        return
+    except (ValueError, TypeError):
+        log.warning("Invalid curves file: %s", CURVES_FILE)
+        return
+    if isinstance(saved, dict) and "cpu" in saved and "hdd" in saved:
+        saved = {"balanced": saved}
+    if not isinstance(saved, dict):
+        log.warning("Invalid curves file: %s", CURVES_FILE)
+        return
+    for name, curves in saved.items():
+        if name not in MODES:
+            log.warning("Unknown mode in %s: %s", CURVES_FILE, name)
+            continue
+        try:
+            points = {k: check_points(curves[k]) for k in ("cpu", "hdd")}
+        except (KeyError, TypeError, ValueError) as e:
+            log.warning("Invalid curves for %s: %s", name, e)
+            continue
+        saved_curves[name] = points
+        MODES[name] = {k: to_pwm(v) for k, v in points.items()}
+
+
+def save_curves(mode, points):
+    """Save validated percentage curves for a mode and apply them."""
+    if mode not in MODES:
+        raise ValueError("unknown mode")
+    candidate = {**saved_curves, mode: points}
+    if not save_json(CURVES_FILE, candidate):
+        raise OSError("curves not saved")
+    saved_curves[mode] = points
+    MODES[mode] = {k: to_pwm(points[k]) for k in ("cpu", "hdd")}
 
 
 def load_history():
@@ -194,7 +236,7 @@ def stop(*_):
 
 
 def main():
-    global mode, state, manual, wake
+    global mode, state, wake
 
     setup_logging()
     status = "--status" in sys.argv
@@ -227,7 +269,7 @@ def main():
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
 
-    load_custom()
+    load_curves()
     load_history()
     mode = load_mode()
     active = mode
@@ -263,14 +305,9 @@ def main():
                     if zero[name] == 4:
                         log.warning("%s not spinning", name)
                 fan_id = name.split()[0]
-                pct = manual.get(fan_id)
                 hot = emergency(fan["src"], temps)
-                if pct is None or hot:  # overheating takes priority over slider
-                    value = target(fan["src"], temps, current[name], curves)
-                    current[name] = value
-                else:
-                    value = round(pct * 255 / 100)
-                    current[name] = None  # after manual, auto recalculates
+                value = target(fan["src"], temps, current[name], curves)
+                current[name] = value
 
                 chip.set_pwm(fan, value)
                 fans.append(
@@ -279,7 +316,6 @@ def main():
                         "name": name,
                         "rpm": rpm,
                         "pwm": value,
-                        "manual": pct,
                         "emergency": hot,
                         "stalled": zero[name] >= 4,
                     }

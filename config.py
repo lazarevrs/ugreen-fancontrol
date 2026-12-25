@@ -17,7 +17,7 @@ HWMON_ROOT = os.environ.get("HWMON_ROOT", "/sys/class/hwmon")
 # Temperature-to-PWM curves (temperature °C, PWM 0..255)
 CURVES = {
     "cpu": [(45, 55), (60, 90), (70, 140), (80, 200), (90, 255)],
-    "hdd": [(35, 64), (40, 64), (45, 102), (50, 179), (55, 255)],
+    "hdd": [(35, 64), (40, 77), (45, 102), (50, 179), (55, 255)],
     "nvme": [(50, 60), (60, 100), (70, 180), (78, 255)],
     "nic": [(60, 60), (70, 130), (80, 255)],
 }
@@ -42,7 +42,7 @@ WEB_PORT = 8085
 # File paths, stored next to the script
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODE_FILE = os.path.join(HERE, "mode.txt")
-CUSTOM_FILE = os.path.join(HERE, "curves.json")
+CURVES_FILE = os.path.join(HERE, "curves.json")
 HISTORY_FILE = os.path.join(HERE, "history.json")
 LOCK_FILE = "/run/fanctl.lock"
 MIN_PCT = 20  # minimum fan percentage
@@ -55,18 +55,11 @@ LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 # Modes: each mode overrides specific curves
 MODES = {
     "quiet": {},
-    "standard": {
-        "cpu": [(45, 64), (60, 89), (70, 140), (80, 204), (88, 255)],
+    "balanced": {
         "hdd": [(30, 64), (38, 77), (44, 128), (50, 204), (55, 255)],
     },
     "performance": {
         "cpu": [(40, 89), (55, 128), (65, 179), (75, 230), (85, 255)],
         "hdd": [(30, 89), (36, 115), (42, 166), (48, 230), (52, 255)],
-    },
-    "max": {
-        "cpu": [(0, 255)],
-        "hdd": [(0, 255)],
-        "nvme": [(0, 255)],
-        "nic": [(0, 255)],
     },
 }

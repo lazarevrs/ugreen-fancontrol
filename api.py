@@ -9,8 +9,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 import control
-from config import HERE, WEB_PORT, MODES, CURVES, MIN_PCT, CUSTOM_FILE
-from control import check_points, save_json, set_mode, to_pct, to_pwm
+from config import HERE, WEB_PORT, MODES, CURVES
+from control import check_points, save_curves, set_mode, to_pct
 from hardware import temperatures
 
 log = logging.getLogger(__name__)
@@ -76,25 +76,18 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/mode":
                 if data["mode"] not in MODES:
                     raise ValueError("unknown mode")
-                control.manual.clear()  # mode selection resets manual values
                 set_mode(data["mode"])
-            elif self.path == "/api/manual":
-                fan, pct = data["fan"], data["pct"]
-                if fan not in ("fan2", "fan3", "fan4"):
-                    raise ValueError("no such fan")
-                if pct is None:
-                    control.manual.pop(fan, None)
-                else:
-                    control.manual[fan] = max(MIN_PCT, min(100, int(pct)))
-                control.wake.set()
             elif self.path == "/api/curves":
+                mode = data["mode"]
+                if mode not in MODES:
+                    raise ValueError("unknown mode")
                 points = {k: check_points(data[k]) for k in ("cpu", "hdd")}
-                save_json(CUSTOM_FILE, points)
-                MODES["custom"] = {k: to_pwm(v) for k, v in points.items()}
-                control.manual.clear()
-                set_mode("custom")
+                save_curves(mode, points)
+                set_mode(mode)
             else:
                 return self.reply(404, "not found", "text/plain")
+        except OSError as e:
+            return self.reply(500, str(e), "text/plain")
         except (ValueError, KeyError, TypeError, OverflowError) as e:
             return self.reply(400, str(e), "text/plain")
         self.reply(200, "ok", "text/plain")
